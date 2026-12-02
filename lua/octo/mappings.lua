@@ -473,11 +473,23 @@ return {
     local tabpage = vim.api.nvim_get_current_tabpage()
     reviews.close(tabpage)
   end,
+  -- `next_thread`/`prev_thread` are bound in both PR conversation buffers
+  -- (`pull_request` section) and review diff buffers (`review_diff` section)
   next_thread = function()
-    require("octo.reviews.file-panel").next_thread()
+    local buffer = utils.get_current_buffer()
+    if buffer and buffer:isPullRequest() then
+      require("octo.navigation").next_thread()
+    else
+      require("octo.reviews.file-panel").next_thread()
+    end
   end,
   prev_thread = function()
-    require("octo.reviews.file-panel").prev_thread()
+    local buffer = utils.get_current_buffer()
+    if buffer and buffer:isPullRequest() then
+      require("octo.navigation").prev_thread()
+    else
+      require("octo.reviews.file-panel").prev_thread()
+    end
   end,
   select_next_entry = function()
     local layout = reviews.get_current_layout()

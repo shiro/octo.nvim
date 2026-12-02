@@ -1430,6 +1430,19 @@ function M.get_sorted_comment_lines(bufnr)
   return lines
 end
 
+---Sorted 0-based start rows of the review threads rendered in a buffer
+---@param bufnr integer
+---@return integer[]
+function M.get_sorted_thread_lines(bufnr)
+  local lines = {} ---@type integer[]
+  local marks = vim.api.nvim_buf_get_extmarks(bufnr, constants.OCTO_THREAD_NS, 0, -1, {})
+  for _, mark in ipairs(marks) do
+    table.insert(lines, mark[2])
+  end
+  table.sort(lines)
+  return lines
+end
+
 ---@param bufnr integer
 function M.is_thread_placed_in_buffer(thread, bufnr)
   local split, path = M.get_split_and_path(bufnr)

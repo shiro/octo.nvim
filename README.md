@@ -472,6 +472,8 @@ require"octo".setup {
       reference_in_new_issue = { lhs = "<localleader>ri", desc = "reference comment in new issue" },
       next_comment = { lhs = "]c", desc = "go to next comment" },
       prev_comment = { lhs = "[c", desc = "go to previous comment" },
+      next_thread = { lhs = "]t", desc = "move to next review thread" },
+      prev_thread = { lhs = "[t", desc = "move to previous review thread" },
       react_hooray = { lhs = "<localleader>rp", desc = "add/remove 🎉 reaction" },
       react_heart = { lhs = "<localleader>rh", desc = "add/remove ❤️ reaction" },
       react_eyes = { lhs = "<localleader>re", desc = "add/remove 👀 reaction" },

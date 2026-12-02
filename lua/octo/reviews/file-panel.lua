@@ -457,38 +457,76 @@ function M.thread_counts(path)
   return active, resolved, outdated, pending
 end
 
-function M.next_thread()
-  local bufnr = vim.api.nvim_get_current_buf()
+---Diff buffer lines (1-based, sorted, unique) on which the threads shown in `bufnr` start.
+---Only threads placed on this buffer's side of the diff are included, and the line
+---matches where their signs are drawn (`startLine`, or `originalLine` when reviewing a commit).
+---@param bufnr integer
+---@return integer[]
+function M.thread_lines_for_buffer(bufnr)
   local _, path = utils.get_split_and_path(bufnr)
-  local current_line = vim.fn.line "."
-  local candidate = math.huge
-  if path then
-    for _, thread in ipairs(M.threads_for_path(path)) do
-      if thread.startLine > current_line and thread.startLine < candidate then
-        candidate = thread.startLine
+  if not path then
+    return {}
+  end
+  local current_review = require("octo.reviews").get_current_review()
+  local commit_level = current_review and current_review:get_level() == "COMMIT"
+  local seen = {} ---@type table<integer, boolean>
+  local lines = {} ---@type integer[]
+  for _, thread in ipairs(M.threads_for_path(path)) do
+    if utils.is_thread_placed_in_buffer(thread, bufnr) then
+      local line = commit_level and thread.originalLine or thread.startLine
+      if type(line) == "number" and not seen[line] then
+        seen[line] = true
+        table.insert(lines, line)
       end
     end
   end
-  if candidate < math.huge then
-    vim.cmd(":" .. candidate)
+  table.sort(lines)
+  return lines
+end
+
+---Pick the closest thread line after (`next`) or before (`prev`) the cursor
+---@param lines integer[] sorted 1-based thread lines
+---@param current_line integer
+---@param direction "next"|"prev"
+---@return integer? line nil when there is no thread in that direction
+function M.find_thread_line(lines, current_line, direction)
+  if direction == "next" then
+    for _, line in ipairs(lines) do
+      if line > current_line then
+        return line
+      end
+    end
+  else
+    for i = #lines, 1, -1 do
+      if lines[i] < current_line then
+        return lines[i]
+      end
+    end
   end
 end
 
-function M.prev_thread()
+---Move the cursor to the next/previous review thread in the current diff buffer.
+---Returns false when there is no thread in that direction in this file, which is the
+---point where a cross-file walk would continue in the adjacent changed file.
+---@param direction "next"|"prev"
+---@return boolean jumped
+function M.jump_to_thread(direction)
   local bufnr = vim.api.nvim_get_current_buf()
-  local _, path = utils.get_split_and_path(bufnr)
-  local current_line = vim.fn.line "."
-  local candidate = -1
-  if path then
-    for _, thread in ipairs(M.threads_for_path(path)) do
-      if thread.originalLine < current_line and thread.originalLine > candidate then
-        candidate = thread.originalLine
-      end
-    end
+  local current_line = vim.api.nvim_win_get_cursor(0)[1]
+  local target = M.find_thread_line(M.thread_lines_for_buffer(bufnr), current_line, direction)
+  if not target then
+    return false
   end
-  if candidate > -1 then
-    vim.cmd(":" .. candidate)
-  end
+  vim.cmd(":" .. target)
+  return true
+end
+
+function M.next_thread()
+  M.jump_to_thread "next"
+end
+
+function M.prev_thread()
+  M.jump_to_thread "prev"
 end
 
 return M

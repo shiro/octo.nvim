@@ -257,77 +257,79 @@ function M.go_to_issue()
   utils.open_buffer(repo, number)
 end
 
+---Find the line to land on when jumping between regions that start at extmarks
+---(comments, review threads). Each region is entered one line below its mark
+---(mark row + 2, 1-based), which puts the cursor on the region's first content line.
+---  - "next": the first region whose mark line lies below the cursor
+---  - "prev": the last region whose landing line lies above the cursor
+---@param mark_rows integer[] sorted 0-based extmark rows
+---@param current_line integer 1-based cursor line
+---@param direction "next"|"prev"
+---@return integer? target 1-based line, nil when there is nothing to jump to
+function M.find_mark_target(mark_rows, current_line, direction)
+  if direction == "next" then
+    for _, row in ipairs(mark_rows) do
+      if row + 1 > current_line then
+        return row + 2
+      end
+    end
+  else
+    for i = #mark_rows, 1, -1 do
+      if mark_rows[i] + 2 < current_line then
+        return mark_rows[i] + 2
+      end
+    end
+  end
+end
+
+---Move the cursor to the next/previous region given its sorted 0-based mark rows
+---@param mark_rows integer[]
+---@param direction "next"|"prev"
+local function jump_to_mark(mark_rows, direction)
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local target = M.find_mark_target(mark_rows, cursor[1], direction)
+  if target then
+    vim.api.nvim_win_set_cursor(0, { target, cursor[2] })
+  end
+end
+
 function M.next_comment()
   local buffer = utils.get_current_buffer()
   if buffer and buffer.kind then
-    local cursor = vim.api.nvim_win_get_cursor(0)
-    local current_line = cursor[1]
     local lines = utils.get_sorted_comment_lines(buffer.bufnr)
     if not buffer:isReviewThread() then
       -- skil title and body
       lines = utils.tbl_slice(lines, 3, #lines)
     end
-    if not lines or not current_line then
-      return
-    end
-
-    if #lines == 0 then
-      return
-    end
-
-    ---@type integer?
-    local target
-    if current_line < lines[1] + 1 then
-      -- go to first comment
-      target = lines[1] + 1
-    elseif current_line > lines[#lines] + 1 then
-      -- do not move
-      target = current_line - 1
-    else
-      for i = #lines, 1, -1 do
-        if current_line >= lines[i] + 1 then
-          target = lines[i + 1] + 1
-          break
-        end
-      end
-    end
-    vim.api.nvim_win_set_cursor(0, { target + 1, cursor[2] })
+    jump_to_mark(lines, "next")
   end
 end
 
 function M.prev_comment()
   local buffer = utils.get_current_buffer()
   if buffer and buffer.kind then
-    local cursor = vim.api.nvim_win_get_cursor(0)
-    local current_line = cursor[1]
     local lines = utils.get_sorted_comment_lines(buffer.bufnr)
     lines = utils.tbl_slice(lines, 3, #lines)
-    if not lines or not current_line then
-      return
-    end
-
-    if #lines == 0 then
-      return
-    end
-
-    ---@type integer?
-    local target
-    if current_line > lines[#lines] + 2 then
-      -- go to last comment
-      target = lines[#lines] + 1
-    elseif current_line <= lines[1] + 2 then
-      -- do not move
-      target = current_line - 1
-    else
-      for i = 1, #lines, 1 do
-        if current_line <= lines[i] + 2 then
-          target = lines[i - 1] + 1
-          break
-        end
-      end
-    end
-    vim.api.nvim_win_set_cursor(0, { target + 1, cursor[2] })
+    jump_to_mark(lines, "prev")
   end
+end
+
+---Jump between the review threads rendered in a PR conversation buffer
+---@param direction "next"|"prev"
+function M.jump_to_thread(direction)
+  local buffer = utils.get_current_buffer()
+  if not buffer or not buffer:isPullRequest() then
+    return
+  end
+  jump_to_mark(utils.get_sorted_thread_lines(buffer.bufnr), direction)
+end
+
+function M.next_thread()
+  M.jump_to_thread "next"
+end
+
+function M.prev_thread()
+  M.jump_to_thread "prev"
 end
 
 return M
