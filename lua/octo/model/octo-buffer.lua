@@ -83,6 +83,32 @@ end
 
 M.OctoBuffer = OctoBuffer
 
+---Input of addPullRequestReviewThread for a new thread on `start_line..line` of `side`.
+---A range sets startLine and startSide too: GitHub defaults startSide to RIGHT, which
+---would misplace a range on the LEFT side. A single line sends neither.
+---@param review_id string
+---@param body string
+---@param path string
+---@param side DiffSide
+---@param start_line integer
+---@param line integer
+---@return octo.mutations.AddPullRequestReviewThreadInput
+function M.review_thread_input(review_id, body, path, side, start_line, line)
+  ---@type octo.mutations.AddPullRequestReviewThreadInput
+  local input = {
+    pullRequestReviewId = review_id,
+    body = body,
+    path = path,
+    side = side,
+    line = line,
+  }
+  if start_line ~= line then
+    input.startLine = start_line
+    input.startSide = side
+  end
+  return input
+end
+
 ---Whether the Neovim buffer behind this OctoBuffer still exists.
 ---Save callbacks run asynchronously, after the gh mutation returns; by then the
 ---buffer may be gone (a closed thread popup or thread buffer is wiped). They must
@@ -681,21 +707,16 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
 
   -- create new thread
   if review_level == "PR" then
-    ---@type octo.mutations.AddPullRequestReviewThreadInput
-    local input = {
-      pullRequestReviewId = comment_metadata.reviewId,
-      body = comment_metadata.body,
-      path = comment_metadata.path,
-      side = comment_metadata.diffSide,
-      line = comment_metadata.snippetStartLine,
-    }
-
-    if isMultiline then
-      input["startLine"] = comment_metadata.snippetStartLine
-      input["line"] = comment_metadata.snippetEndLine
-    end
-
-    add_review_thread(input)
+    add_review_thread(
+      M.review_thread_input(
+        comment_metadata.reviewId,
+        comment_metadata.body,
+        comment_metadata.path,
+        comment_metadata.diffSide,
+        comment_metadata.snippetStartLine,
+        comment_metadata.snippetEndLine
+      )
+    )
   elseif review_level == "COMMIT" then
     if isMultiline then
       -- GitHub can't anchor a range to one commit: put it on the same lines of the PR's
@@ -713,19 +734,21 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
         utils.error(err)
         return false
       end
-      add_review_thread({
-        pullRequestReviewId = comment_metadata.reviewId,
-        body = comment_metadata.body,
-        path = target.path,
-        side = side,
-        startSide = side,
-        startLine = target.start_line,
-        line = target.line,
-      }, {
-        commit = layout.right.commit,
-        startLine = comment_metadata.snippetStartLine,
-        line = comment_metadata.snippetEndLine,
-      })
+      add_review_thread(
+        M.review_thread_input(
+          comment_metadata.reviewId,
+          comment_metadata.body,
+          target.path,
+          side,
+          target.start_line,
+          target.line
+        ),
+        {
+          commit = layout.right.commit,
+          startLine = comment_metadata.snippetStartLine,
+          line = comment_metadata.snippetEndLine,
+        }
+      )
     else
       -- get the line number the comment is on
       local line ---@type integer

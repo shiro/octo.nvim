@@ -362,6 +362,7 @@ describe("a new review comment", function()
       body = "range comment",
       path = "foo.lua",
       side = "RIGHT",
+      startSide = "RIGHT",
       startLine = 3,
       line = 5,
     }, calls[1].F.input)
@@ -396,6 +397,98 @@ describe("a new review comment", function()
     eq("```suggestion\nb\nc\n```", calls[1].F.input.body)
     eq(2, calls[1].F.input.startLine)
     eq(3, calls[1].F.input.line)
+    eq("RIGHT", calls[1].F.input.startSide)
+    eq("RIGHT", calls[1].F.input.side)
+  end)
+
+  describe("on the LEFT side of the diff", function()
+    local left_win
+
+    before_each(function()
+      -- the LEFT diff buffer: lines 1..3 are commentable (left_comment_ranges)
+      vim.cmd "vnew"
+      left_win = vim.api.nvim_get_current_win()
+      local left_buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_buf_set_lines(left_buf, 0, -1, false, { "a", "b", "x" })
+      vim.api.nvim_buf_set_var(left_buf, "octo_diff_props", { split = "LEFT", path = "foo.lua" })
+      file.left_bufid = left_buf
+    end)
+
+    it("sends startSide = LEFT with side = LEFT for a range (GitHub defaults it to RIGHT)", function()
+      vim.keymap.set("x", "<F7>", function()
+        reviews.add_review_comment(false)
+      end, { buffer = file.left_bufid })
+      vim.api.nvim_win_set_cursor(left_win, { 1, 0 })
+      press "Vjj<F7>"
+      eq({}, errors)
+      local metadata = current_popup().octo_buffer.commentsMetadata[1]
+      eq("LEFT", metadata.diffSide)
+      type_body "left range"
+      vim.cmd "write"
+      eq({}, errors)
+      eq(1, #calls)
+      eq(mutations.add_pull_request_review_thread, calls[1].query)
+      eq({
+        pullRequestReviewId = "R1",
+        body = "left range",
+        path = "foo.lua",
+        side = "LEFT",
+        startSide = "LEFT",
+        startLine = 1,
+        line = 3,
+      }, calls[1].F.input)
+    end)
+
+    it("sends startSide = LEFT for a suggestion over a range given on the command line", function()
+      vim.api.nvim_set_current_win(left_win)
+      OctoLastCmdOpts = { line1 = 2, line2 = 3 }
+      reviews.add_review_comment(true)
+      OctoLastCmdOpts = nil
+      eq({}, errors)
+      vim.cmd "stopinsert"
+      vim.cmd "write"
+      eq(1, #calls)
+      eq("LEFT", calls[1].F.input.side)
+      eq("LEFT", calls[1].F.input.startSide)
+      eq(2, calls[1].F.input.startLine)
+      eq(3, calls[1].F.input.line)
+    end)
+
+    it("sends no startLine/startSide for a single line", function()
+      vim.api.nvim_win_set_cursor(left_win, { 2, 0 })
+      reviews.add_review_comment(false)
+      type_body "left line"
+      vim.cmd "write"
+      eq({}, errors)
+      eq({
+        pullRequestReviewId = "R1",
+        body = "left line",
+        path = "foo.lua",
+        side = "LEFT",
+        line = 2,
+      }, calls[1].F.input)
+    end)
+  end)
+
+  it("builds the thread input the same way for both review levels", function()
+    local input = require("octo.model.octo-buffer").review_thread_input
+    eq(
+      { pullRequestReviewId = "R1", body = "b", path = "p", side = "LEFT", startSide = "LEFT", startLine = 2, line = 4 },
+      input("R1", "b", "p", "LEFT", 2, 4)
+    )
+    eq({
+      pullRequestReviewId = "R1",
+      body = "b",
+      path = "p",
+      side = "RIGHT",
+      startSide = "RIGHT",
+      startLine = 2,
+      line = 4,
+    }, input("R1", "b", "p", "RIGHT", 2, 4))
+    eq(
+      { pullRequestReviewId = "R1", body = "b", path = "p", side = "LEFT", line = 4 },
+      input("R1", "b", "p", "LEFT", 4, 4)
+    )
   end)
 
   it("closes an untouched suggestion draft silently", function()
