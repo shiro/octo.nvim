@@ -20,8 +20,27 @@ local popups = {}
 ---@field orig_win integer?
 ---@field orig_pos integer[]?
 ---@field leave_autocmd integer?
+---@field show_above boolean?
+---@field max_height integer?
 local CommentPopup = {}
 CommentPopup.__index = CommentPopup
+
+---Popup buffer name. Unique: a popup for a new thread may sit on the same line as
+---one for existing threads (two names cannot be the same, E95).
+---@param repo string
+---@param side string
+---@param path string
+---@param line integer
+---@return string
+local function popup_bufname(repo, side, path, line)
+  local base = string.format("octo://%s/review/popup/threads/%s%s:%d", repo, side, "/" .. path, line)
+  local name, n = base, 1
+  while vim.fn.bufnr(name) ~= -1 do
+    n = n + 1
+    name = string.format("%s#%d", base, n)
+  end
+  return name
+end
 
 ---Create and initialize popup
 ---@param opts {threads: any[], repo: string, number: integer, side: string, path: string}
@@ -46,8 +65,7 @@ function CommentPopup:new(opts)
     line = 0
   end
   line = tonumber(line) or 0
-  local bufname = string.format("octo://%s/review/popup/threads/%s%s:%d", this.repo, this.side, "/" .. this.path, line)
-  vim.api.nvim_buf_set_name(this.bufnr, bufname)
+  vim.api.nvim_buf_set_name(this.bufnr, popup_bufname(this.repo, this.side, this.path, line))
 
   -- Create OctoBuffer and render
   this.octo_buffer = OctoBuffer:new {
@@ -66,9 +84,18 @@ function CommentPopup:new(opts)
 end
 
 ---Open floating window popup at cursor line
-function CommentPopup:open()
+---@param opts? { edit_body: boolean? } edit_body: put the cursor on the last comment's
+---body in insert mode, as upstream does for a new comment
+function CommentPopup:open(opts)
+  opts = opts or {}
   if not vim.api.nvim_buf_is_valid(self.bufnr) then
     return
+  end
+
+  -- A visual selection (range comment) would otherwise carry over into the popup
+  local mode = vim.api.nvim_get_mode().mode
+  if mode == "v" or mode == "V" or mode == "\22" then
+    vim.cmd "normal! \27"
   end
 
   -- Save original window and cursor position
@@ -85,28 +112,33 @@ function CommentPopup:open()
   local screen_height = vim.o.lines
   local screen_width = vim.o.columns
 
-  -- Get cursor position
-  local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
+  -- Screen row of the cursor (1-based): the popup is placed relative to it, the
+  -- buffer line number says nothing about the room above/below
+  local cursor_row = vim.fn.win_screenpos(0)[1] + vim.fn.winline() - 1
 
-  -- Determine if we show above or below
-  local space_below = screen_height - cursor_line - 1
-  local space_above = cursor_line - 1
+  -- Determine if we show above or below (minus the rows below the editor area:
+  -- statusline/cmdline)
+  local space_below = screen_height - vim.o.cmdheight - cursor_row - 1
+  local space_above = cursor_row - 1
 
-  local popup_height = math.min(content_height, screen_height - 2)
-  local show_above = space_below < popup_height and space_above >= popup_height
+  -- Below the cursor line unless only the room above fits it; when neither does,
+  -- the side with more room, the popup shrunk to it. The border takes 2 rows.
+  local BORDER = 2
+  local show_above = space_below < content_height + BORDER
+    and (space_above >= content_height + BORDER or space_above > space_below)
+  local room = math.max(1, (show_above and space_above or space_below) - BORDER)
+  local popup_height = math.min(content_height, room)
+  self.show_above = show_above
+  -- room the popup may grow into (e.g. a reply added in it)
+  self.max_height = math.max(popup_height, room)
 
-  -- Position: full width
-  -- If showing below: starts at next line (cursor_line)
-  -- If showing above: ends at cursor line - 1
-  local row = show_above and (cursor_line - popup_height - 1) or cursor_line
-  local col = 0
-  local width = screen_width
-
+  -- Full width; below: starts on the line after the cursor, above: its bottom border
+  -- ends on the line before the cursor
   local win_opts = {
     relative = "cursor",
-    width = width,
+    width = screen_width,
     height = popup_height,
-    row = show_above and -popup_height or 1,
+    row = show_above and -(popup_height + BORDER) or 1,
     col = 0,
     border = "rounded",
     style = "minimal",
@@ -139,15 +171,76 @@ function CommentPopup:open()
 
   -- Popup specific mappings (e.g. `close_popup`, <esc> by default)
   utils.apply_mappings("comment_popup", self.bufnr)
+
+  -- Follow the content height, e.g. when a reply is added in the popup
+  vim.api.nvim_buf_attach(self.bufnr, false, {
+    on_lines = function()
+      if not popups[self.bufnr] then
+        return true -- detach
+      end
+      vim.schedule(function()
+        self:fit_height()
+      end)
+    end,
+  })
+
+  if opts.edit_body then
+    -- like upstream's `normal! Gk` + startinsert: the last comment's body ends one
+    -- line above the buffer end
+    local last = math.max(1, vim.api.nvim_buf_line_count(self.bufnr) - 1)
+    vim.api.nvim_win_set_cursor(self.winid, { last, 0 })
+    vim.cmd "startinsert"
+  end
 end
 
----Whether the popup buffer holds edits that were not written with `:w`.
+---Resize the popup window to its buffer's line count, within the room it was opened with
+function CommentPopup:fit_height()
+  if not (self.winid and vim.api.nvim_win_is_valid(self.winid)) or not vim.api.nvim_buf_is_valid(self.bufnr) then
+    return
+  end
+  local height = math.min(math.max(1, vim.api.nvim_buf_line_count(self.bufnr)), self.max_height or 1)
+  local current = vim.api.nvim_win_get_height(self.winid)
+  if height <= current then
+    return -- never shrink under the user while they edit
+  end
+  local cfg = { height = height }
+  if self.show_above then
+    -- keep the bottom edge just above the commented line
+    local win_cfg = vim.api.nvim_win_get_config(self.winid)
+    cfg.relative = win_cfg.relative
+    cfg.win = win_cfg.win
+    cfg.row = win_cfg.row - (height - current)
+    cfg.col = win_cfg.col
+  end
+  pcall(vim.api.nvim_win_set_config, self.winid, cfg)
+end
+
+---Whether the popup buffer holds comment edits that were not written with `:w`.
 ---A save clears 'modified' synchronously when it sends the mutations, so a popup
 ---whose save is still in flight has no unsaved changes and can close: the save
 ---completes in the background (OctoBuffer callbacks skip the wiped buffer).
+---A buffer that is modified but whose comment bodies all still match what was
+---saved (an untouched new thread or reply placeholder, text typed and erased)
+---has nothing worth keeping: closing it discards nothing and creates nothing.
 ---@return boolean
 function CommentPopup:has_unsaved_changes()
-  return self.bufnr ~= nil and vim.api.nvim_buf_is_valid(self.bufnr) and vim.bo[self.bufnr].modified
+  if not (self.bufnr ~= nil and vim.api.nvim_buf_is_valid(self.bufnr) and vim.bo[self.bufnr].modified) then
+    return false
+  end
+  local buffer = self.octo_buffer
+  if not buffer or not buffer.commentsMetadata then
+    return true
+  end
+  local ok = pcall(buffer.update_metadata, buffer)
+  if not ok then
+    return true
+  end
+  for _, metadata in ipairs(buffer.commentsMetadata) do
+    if utils.trim(metadata.body or "") ~= utils.trim(metadata.savedBody or "") then
+      return true
+    end
+  end
+  return false
 end
 
 ---WinLeave: close the popup, but keep it open (and its edits) when it has unsaved changes
@@ -211,6 +304,52 @@ end
 ---@return boolean
 function CommentPopup:is_valid()
   return vim.api.nvim_win_is_valid(self.winid) and vim.api.nvim_buf_is_valid(self.bufnr)
+end
+
+---Open review threads in a popup at the cursor of the diff window: existing threads
+---(show_threads) as well as the stub of a new thread (add_review_comment/suggestion).
+---Owns the "one popup per file" rule: a popup left open with unsaved edits is
+---refocused instead of being replaced (and its edits lost), any other is closed.
+---@param opts {
+---  threads: any[],
+---  repo: string,
+---  number: integer,
+---  side: string,
+---  path: string,
+---  file: { current_popup: CommentPopup? }?,
+---  edit_body: boolean?,
+---  on_render: fun(popup: CommentPopup)?,
+---}
+---on_render runs once the threads are rendered, before the window opens (e.g. to
+---write a suggestion template into the new comment)
+---@return CommentPopup?
+function M.open_threads(opts)
+  local file = opts.file
+  local previous = file and file.current_popup
+  if previous and previous:has_unsaved_changes() and previous.winid and vim.api.nvim_win_is_valid(previous.winid) then
+    vim.api.nvim_set_current_win(previous.winid)
+    utils.info "This review comment popup has unsaved changes: save with :w or close it with q first"
+    return nil
+  end
+  if previous then
+    previous:close()
+  end
+
+  local popup = CommentPopup:new {
+    threads = opts.threads,
+    repo = opts.repo,
+    number = opts.number,
+    side = opts.side,
+    path = opts.path,
+  }
+  if opts.on_render then
+    opts.on_render(popup)
+  end
+  popup:open { edit_body = opts.edit_body }
+  if file then
+    file.current_popup = popup
+  end
+  return popup
 end
 
 ---Get the popup displayed in the given buffer

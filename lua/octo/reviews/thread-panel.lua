@@ -63,26 +63,14 @@ function M.show_review_threads()
   local threads_at_cursor = M.threads_at_line(review, bufnr, line)
 
   if #threads_at_cursor > 0 then
-    -- a popup left open with unsaved edits would be closed (and its edits lost)
-    -- by the new one: go back to it instead
-    local previous = file.current_popup
-    if previous and previous:has_unsaved_changes() and previous.winid and vim.api.nvim_win_is_valid(previous.winid) then
-      vim.api.nvim_set_current_win(previous.winid)
-      utils.info "This review comment popup has unsaved changes: save with :w or close it with q first"
-      return
-    end
-    local popup = require("octo.ui.comment-popup").CommentPopup:new {
+    require("octo.ui.comment-popup").open_threads {
       threads = threads_at_cursor,
       repo = pr.repo,
       number = pr.number,
       side = split,
       path = file.path,
+      file = file,
     }
-    popup:open()
-    if file.current_popup then
-      file.current_popup:close()
-    end
-    file.current_popup = popup
   else
     utils.info "No review threads on this line"
   end

@@ -343,8 +343,9 @@ function OctoBuffer:save()
           if not utils.is_blank(comment_metadata.replyTo) then
             -- comment is a reply to a thread comment
             self:do_add_thread_comment(comment_metadata)
-          else
-            -- comment starts a new thread of comments
+          elseif not utils.is_blank(utils.trim(comment_metadata.body)) then
+            -- comment starts a new thread of comments (a blank draft is not sent:
+            -- GitHub would reject it, and closing the draft discards it)
             self:do_add_new_thread(comment_metadata)
           end
         elseif comment_metadata.kind == "PullRequestComment" then

@@ -4,7 +4,6 @@ local config = require "octo.config"
 local gh = require "octo.gh"
 local mutations = require "octo.gh.mutations"
 local queries = require "octo.gh.queries"
-local thread_panel = require "octo.reviews.thread-panel"
 local window = require "octo.ui.window"
 local utils = require "octo.utils"
 local ReviewThread = require("octo.reviews.thread").ReviewThread
@@ -455,69 +454,58 @@ function Review:add_comment(isSuggestion)
     diff_hunk = "@@ " .. diff_hunk
   end
 
-  self.layout:ensure_layout()
+  local pr = file.pull_request
 
-  local alt_win = file:get_alternative_win(split)
-  if vim.api.nvim_win_is_valid(alt_win) then
-    local pr = file.pull_request
+  -- create a thread stub representing the new comment
+  ---@type string, string
+  local commit, commit_abbrev
+  if split == "LEFT" then
+    commit = self.layout.left.commit
+    commit_abbrev = self.layout.left:abbrev()
+  elseif split == "RIGHT" then
+    commit = self.layout.right.commit
+    commit_abbrev = self.layout.right:abbrev()
+  end
+  local threads = {
+    ReviewThread:stub {
+      line1 = line1,
+      line2 = line2,
+      file_path = file.path,
+      split = split,
+      diff_hunk = diff_hunk,
+      commit = commit,
+      commit_abbrev = commit_abbrev,
+      review_id = self.id,
+    },
+  }
 
-    -- create a thread stub representing the new comment
-
-    ---@type string, string
-    local commit, commit_abbrev
-    if split == "LEFT" then
-      commit = self.layout.left.commit
-      commit_abbrev = self.layout.left:abbrev()
-    elseif split == "RIGHT" then
-      commit = self.layout.right.commit
-      commit_abbrev = self.layout.right:abbrev()
-    end
-    local threads = {
-      ReviewThread:stub {
-        line1 = line1,
-        line2 = line2,
-        file_path = file.path,
-        split = split,
-        diff_hunk = diff_hunk,
-        commit = commit,
-        commit_abbrev = commit_abbrev,
-        review_id = self.id,
-      },
-    }
-
-    -- Make sure review thread panel is visible if not already
-    -- The thread panel could be hidden if user has `reviews.auto_show_threads` set to false in their config
-    -- or, less likely, if the add comment command is invoked before the autocmd has concluded,
-    thread_panel.show_review_threads(false)
-    local thread_buffer = thread_panel.create_thread_buffer(threads, pr.repo, pr.number, split, file.path)
-    if thread_buffer then
-      table.insert(file.associated_bufs, thread_buffer.bufnr)
-      vim.api.nvim_win_set_buf(alt_win, thread_buffer.bufnr)
-      vim.api.nvim_set_current_win(alt_win)
+  -- The draft opens in a popup at the commented line, like existing threads
+  -- (show_threads), instead of upstream's thread buffer in the alternative split.
+  -- `:w` creates the thread (OctoBuffer:do_add_new_thread); closing an untouched
+  -- draft discards it.
+  require("octo.ui.comment-popup").open_threads {
+    threads = threads,
+    repo = pr.repo,
+    number = pr.number,
+    side = split,
+    path = file.path,
+    file = file,
+    edit_body = true,
+    on_render = function(popup)
       if isSuggestion then
         local lines = vim.api.nvim_buf_get_lines(current_bufnr, line1 - 1, line2 --[[@as integer]], false)
         local suggestion = { "```suggestion" }
         vim.list_extend(suggestion, lines)
         table.insert(suggestion, "```")
-        vim.api.nvim_buf_set_lines(thread_buffer.bufnr, -3, -2, false, suggestion)
-        vim.bo[thread_buffer.bufnr].modified = false
+        vim.api.nvim_buf_set_lines(popup.bufnr, -3, -2, false, suggestion)
       end
-      thread_buffer:configure()
-      vim.cmd [[diffoff!]]
-      vim.cmd [[normal! vvGk]]
-      vim.cmd [[startinsert]]
-
-      vim.keymap.set("n", "q", function()
-        thread_panel.hide_thread_buffer(split, file)
-        local file_win = file:get_win(split)
-        if vim.api.nvim_win_is_valid(file_win) then
-          vim.api.nvim_set_current_win(file_win)
-        end
-      end, { buffer = thread_buffer.bufnr })
-    end
-  else
-    utils.error("Cannot find diff window " .. alt_win)
-  end
+      -- the rendered draft (and template) is the starting point: not undoable, not an edit
+      vim.api.nvim_buf_call(popup.bufnr, function()
+        utils.clear_history()
+      end)
+      vim.bo[popup.bufnr].modified = false
+    end,
+  }
 end
 
 ---Get the review level, aka whether the review is at commit or PR level
