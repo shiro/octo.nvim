@@ -359,6 +359,82 @@ function M.get(bufnr)
   return popups[bufnr or vim.api.nvim_get_current_buf()]
 end
 
+---Diff buffer line the popup's threads are anchored on, i.e. where their signs are
+---drawn: the walk to the next thread starts from the last of them, the walk to the
+---previous one from the first, so neither shows a thread of this popup again.
+---A new thread (draft) has no sign yet: its first commented line stands in for it.
+---@param commit_level boolean
+---@return integer? first, integer? last
+function CommentPopup:anchor_lines(commit_level)
+  local thread_sign_line = require("octo.reviews.file-panel").thread_sign_line
+  local first, last ---@type integer?, integer?
+  for _, thread in ipairs(self.threads or {}) do
+    local line = thread_sign_line(thread, commit_level)
+    if not line then
+      for _, candidate in ipairs { thread.originalStartLine, thread.originalLine } do
+        if type(candidate) == "number" then
+          line = candidate
+          break
+        end
+      end
+    end
+    if line then
+      first = first and math.min(first, line) or line
+      last = last and math.max(last, line) or line
+    end
+  end
+  return first, last
+end
+
+---Move to the next/previous review thread from this popup and show it in a popup:
+---the same walk (order, sides, files) as ]t/[t in the diff, started from the
+---thread shown here, then show_threads at the line it lands on. As if the popup
+---was closed, the cursor moved in the diff and <cr> pressed there: the new popup
+---returns (q/<esc>) to the thread's line in the diff, not to where this one was
+---opened from.
+---At either end of the walk the popup stays open. Unsaved edits are handled like
+---q/<esc>: confirm before discarding them, stay when declined.
+---@param direction "next"|"prev"
+function CommentPopup:goto_thread(direction)
+  local file_panel = require "octo.reviews.file-panel"
+  local review = require("octo.reviews").get_current_review()
+  local diff_win = self.orig_win
+  local diff_buf = diff_win and vim.api.nvim_win_is_valid(diff_win) and vim.api.nvim_win_get_buf(diff_win)
+  local split, path
+  if diff_buf then
+    split, path = utils.get_split_and_path(diff_buf)
+  end
+  if not review or not diff_buf or split ~= self.side or path ~= self.path then
+    utils.error "Cannot find the review diff this comment popup was opened from"
+    return
+  end
+
+  local first, last = self:anchor_lines(review:get_level() == "COMMIT")
+  local anchor = (direction == "next" and last or first) or (self.orig_pos and self.orig_pos[1])
+  local target = anchor and file_panel.find_thread_target(diff_buf, anchor, direction)
+  if not target then
+    utils.info(direction == "next" and "No next review thread" or "No previous review thread")
+    return
+  end
+
+  -- the regular close path: prompts for unsaved edits, returns to the diff window
+  if not self:request_close() then
+    return
+  end
+  if file_panel.goto_thread_target(target, diff_win) then
+    require("octo.reviews.thread-panel").show_review_threads()
+  end
+end
+
+---Next/previous review thread from the popup in the current buffer
+---@param direction "next"|"prev"
+function M.goto_thread(direction)
+  local popup = M.get()
+  if popup then
+    popup:goto_thread(direction)
+  end
+end
+
 ---Close the popup in the current buffer and return to the window it was opened from,
 ---after confirmation when it has unsaved changes
 function M.close_current()

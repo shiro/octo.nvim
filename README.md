@@ -549,6 +549,8 @@ require"octo".setup {
     },
     comment_popup = {
       close_popup = { lhs = "<esc>", desc = "close popup and return to the previous window" },
+      next_thread = { lhs = "]t", desc = "show the next review thread in the popup" },
+      prev_thread = { lhs = "[t", desc = "show the previous review thread in the popup" },
     },
     file_panel = {
       submit_review = { lhs = "<localleader>vs", desc = "submit review" },

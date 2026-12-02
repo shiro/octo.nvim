@@ -468,6 +468,7 @@ local function thread_sign_line(thread, commit_level)
     return line
   end
 end
+M.thread_sign_line = thread_sign_line
 
 ---Diff buffer lines (1-based, sorted, unique) on which the threads shown in `bufnr` start.
 ---Only threads placed on this buffer's side of the diff are included, and the line
@@ -563,23 +564,23 @@ function M.find_file_thread(paths, current_idx, threads, direction, commit_level
   end
 end
 
----Open the file holding the next/previous thread in the review's file list and put
----the cursor on that thread, in the window of the diff side it is placed on.
----Returns false when no file in that direction has threads.
+---The thread a walk continues with in the next/previous file of the review's file
+---list that has threads, or nil when no file in that direction has any.
+---@param bufnr integer the diff buffer the walk starts from (its side breaks line ties)
 ---@param direction "next"|"prev"
----@return boolean found
-local function jump_to_file_thread(direction)
+---@return octo.FileThreadTarget?
+local function find_next_file_thread(bufnr, direction)
   local current_review = require("octo.reviews").get_current_review()
   if not current_review or not current_review.layout or #current_review.layout.files == 0 then
-    return false
+    return nil
   end
   local layout = current_review.layout
   local paths = vim.tbl_map(function(file)
     return file.path
   end, layout.files)
   local current_idx = utils.clamp(layout.selected_file_idx, 1, #layout.files)
-  local side = utils.get_split_and_path(vim.api.nvim_get_current_buf())
-  local target = M.find_file_thread(
+  local side = utils.get_split_and_path(bufnr)
+  return M.find_file_thread(
     paths,
     current_idx,
     vim.tbl_values(current_review.threads),
@@ -587,10 +588,18 @@ local function jump_to_file_thread(direction)
     current_review:get_level() == "COMMIT",
     side
   )
-  if not target then
+end
+
+---Open the file of `target` and put the cursor on its thread, in the window of the
+---diff side it is placed on.
+---@param target octo.FileThreadTarget
+---@return boolean landed false when the file could not be shown (already reported)
+local function goto_file_thread(target)
+  local current_review = require("octo.reviews").get_current_review()
+  if not current_review or not current_review.layout then
     return false
   end
-
+  local layout = current_review.layout
   -- set_current_file fetches the file contents synchronously (bounded by
   -- `timeout`) and creates the diff buffers before returning, so the target
   -- window holds the thread's buffer unless fetching failed, which
@@ -608,7 +617,48 @@ local function jump_to_file_thread(direction)
   then
     vim.api.nvim_set_current_win(winid)
     vim.cmd(":" .. target.line)
+    return true
   end
+  return false
+end
+
+---@class octo.ThreadTarget
+---@field line integer diff buffer line the thread's sign is drawn on
+---@field idx? integer index in the file list when the thread is in another file
+---@field side? string diff side of the thread when it is in another file
+
+---Where the next/previous review thread walk goes from `line` of the diff buffer
+---`bufnr`. Within the buffer only threads on its side are walked; past the last/first
+---one the walk continues in the closest file of the review's file list that has
+---threads. Nothing is moved.
+---@param bufnr integer
+---@param line integer 1-based
+---@param direction "next"|"prev"
+---@return octo.ThreadTarget? target nil at either end of the file list
+function M.find_thread_target(bufnr, line, direction)
+  local target = M.find_thread_line(M.thread_lines_for_buffer(bufnr), line, direction)
+  if target then
+    return { line = target }
+  end
+  return find_next_file_thread(bufnr, direction)
+end
+
+---Move the cursor to a thread found by find_thread_target(): in `winid` (the diff
+---window the walk started from) for a thread in the same buffer, else in the other
+---file's diff window.
+---@param target octo.ThreadTarget
+---@param winid? integer defaults to the current window
+---@return boolean landed whether the cursor is on the thread line now
+function M.goto_thread_target(target, winid)
+  if target.idx then
+    return goto_file_thread(target --[[@as octo.FileThreadTarget]])
+  end
+  winid = winid or vim.api.nvim_get_current_win()
+  if not vim.api.nvim_win_is_valid(winid) then
+    return false
+  end
+  vim.api.nvim_set_current_win(winid)
+  vim.cmd(":" .. target.line)
   return true
 end
 
@@ -621,12 +671,12 @@ end
 function M.jump_to_thread(direction)
   local bufnr = vim.api.nvim_get_current_buf()
   local current_line = vim.api.nvim_win_get_cursor(0)[1]
-  local target = M.find_thread_line(M.thread_lines_for_buffer(bufnr), current_line, direction)
-  if target then
-    vim.cmd(":" .. target)
-    return true
+  local target = M.find_thread_target(bufnr, current_line, direction)
+  if not target then
+    return false
   end
-  return jump_to_file_thread(direction)
+  M.goto_thread_target(target)
+  return true
 end
 
 function M.next_thread()
