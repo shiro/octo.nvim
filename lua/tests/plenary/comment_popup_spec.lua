@@ -8,6 +8,8 @@ local eq = assert.are.same
 local function new_popup()
   local bufnr = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "thread line 1", "thread line 2" })
+  -- as after OctoBuffer:render_threads(): nothing unsaved
+  vim.bo[bufnr].modified = false
   return setmetatable({ bufnr = bufnr, threads = {} }, CommentPopup)
 end
 

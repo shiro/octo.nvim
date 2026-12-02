@@ -80,10 +80,12 @@ function M.resolve_thread(bufnr, line)
     kind = "thread_buffer"
   end
 
+  -- review.threads first: it is refreshed after every save (e.g. a reply added in
+  -- the popup), while popup.threads is the snapshot the popup was opened with
   local thread = find_thread_by_id(
     metadata.threadId,
-    popup and popup.threads,
     review and vim.tbl_values(review.threads),
+    popup and popup.threads,
     buffer:isPullRequest() and buffer.node.reviewThreads and buffer.node.reviewThreads.nodes or nil
   )
   if not thread then
@@ -242,6 +244,11 @@ end
 ---Drop the views that still show the deleted thread
 ---@param target octo.DeleteThreadTarget
 local function refresh_views(target)
+  -- this runs after the deletions returned: the buffer may be gone by now (popup
+  -- closed, thread buffer replaced), and then there is no view left to refresh
+  if not vim.api.nvim_buf_is_valid(target.bufnr) then
+    return
+  end
   if target.kind == "popup" then
     local popup = require("octo.ui.comment-popup").get(target.bufnr)
     if popup then

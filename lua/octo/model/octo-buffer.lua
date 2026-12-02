@@ -83,6 +83,16 @@ end
 
 M.OctoBuffer = OctoBuffer
 
+---Whether the Neovim buffer behind this OctoBuffer still exists.
+---Save callbacks run asynchronously, after the gh mutation returns; by then the
+---buffer may be gone (a closed thread popup or thread buffer is wiped). They must
+---still update the shared state (review threads, metadata) and only skip the
+---buffer-local UI work (signs, extmarks, 'modified') when this returns false.
+---@return boolean
+function OctoBuffer:is_valid()
+  return self.bufnr ~= nil and vim.api.nvim_buf_is_valid(self.bufnr)
+end
+
 ---Apply the buffer mappings
 function OctoBuffer:apply_mappings()
   ---@type string
@@ -535,6 +545,11 @@ function OctoBuffer:do_add_thread_comment(comment_metadata)
 
             self:render_signs()
 
+            -- the rest only moves this buffer's thread extmark
+            if not self:is_valid() then
+              return
+            end
+
             -- update thread map
             local thread_id ---@type string
             for _, thread in ipairs(threads) do
@@ -885,7 +900,7 @@ end
 
 ---Update the buffer metadata
 function OctoBuffer:update_metadata()
-  if not self.ready then
+  if not self.ready or not self:is_valid() then
     return
   end
   local metadata_objs = {} ---@type (TitleMetadata|BodyMetadata|CommentMetadata)[]
@@ -912,7 +927,8 @@ end
 function OctoBuffer:render_signs()
   local use_signcolumn = config.values.ui.use_signcolumn
   local use_statuscolumn = config.values.ui.use_statuscolumn
-  if not self.ready or (not use_statuscolumn and not use_signcolumn) then
+  -- the buffer may have been wiped while a save was in flight: nothing to draw
+  if not self.ready or (not use_statuscolumn and not use_signcolumn) or not self:is_valid() then
     return
   end
 
