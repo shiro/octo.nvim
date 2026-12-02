@@ -540,6 +540,10 @@ require"octo".setup {
       goto_file = { lhs = "gf", desc = "go to file" },
       copy_sha = { lhs = "<C-e>", desc = "copy commit SHA to system clipboard" },
       review_commits = { lhs = "<localleader>C", desc = "review PR commits" },
+      show_threads = { lhs = "<cr>", desc = "show review threads" },
+    },
+    comment_popup = {
+      close_popup = { lhs = "<esc>", desc = "close popup and return to the previous window" },
     },
     file_panel = {
       submit_review = { lhs = "<localleader>vs", desc = "submit review" },

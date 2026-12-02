@@ -588,4 +588,7 @@ return {
   show_threads = function()
     require("octo.reviews.thread-panel").show_review_threads()
   end,
+  close_popup = function()
+    require("octo.ui.comment-popup").close_current()
+  end,
 }

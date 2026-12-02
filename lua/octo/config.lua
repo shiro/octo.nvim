@@ -1,7 +1,7 @@
 local vim = vim
 local M = {}
 
----@alias OctoMappingsWindow "issue" | "pull_request" | "review_thread" | "submit_win" | "review_diff" | "file_panel" | "repo" | "notification" | "runs" | "discussion"
+---@alias OctoMappingsWindow "issue" | "pull_request" | "review_thread" | "comment_popup" | "submit_win" | "review_diff" | "file_panel" | "repo" | "notification" | "runs" | "discussion"
 ---@alias OctoMappingsList { [string]: table}
 ---@alias OctoPickers "telescope" | "fzf-lua" | "snacks" | "default"
 ---@alias OctoSplit "right" | "left"
@@ -529,6 +529,9 @@ function M.get_default_values()
         review_commits = { lhs = "<localleader>C", desc = "review PR commits" },
         show_threads = { lhs = "<cr>", desc = "show review threads" },
       },
+      comment_popup = {
+        close_popup = { lhs = "<esc>", desc = "close popup and return to the previous window" },
+      },
       file_panel = {
         submit_review = { lhs = "<localleader>vs", desc = "submit review" },
         discard_review = { lhs = "<localleader>vd", desc = "discard review" },
@@ -865,6 +868,7 @@ function M.setup(opts)
         discussion = {},
         pull_request = {},
         review_thread = {},
+        comment_popup = {},
         submit_win = {},
         review_diff = {},
         file_panel = {},

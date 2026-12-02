@@ -1,7 +1,12 @@
 local OctoBuffer = require("octo.model.octo-buffer").OctoBuffer
+local utils = require "octo.utils"
 local vim = vim
 
 local M = {}
+
+---Open popups indexed by their buffer number
+---@type { [integer]: CommentPopup }
+local popups = {}
 
 ---@class CommentPopup
 ---@field bufnr integer
@@ -12,6 +17,9 @@ local M = {}
 ---@field number integer
 ---@field side string
 ---@field path string
+---@field orig_win integer?
+---@field orig_pos integer[]?
+---@field leave_autocmd integer?
 local CommentPopup = {}
 CommentPopup.__index = CommentPopup
 
@@ -62,8 +70,8 @@ function CommentPopup:open()
   end
 
   -- Save original window and cursor position
-  local orig_win = vim.api.nvim_get_current_win()
-  local orig_pos = vim.api.nvim_win_get_cursor(orig_win)
+  self.orig_win = vim.api.nvim_get_current_win()
+  self.orig_pos = vim.api.nvim_win_get_cursor(self.orig_win)
 
   local bufnr = self.bufnr
   local line_count = vim.api.nvim_buf_line_count(bufnr)
@@ -104,33 +112,46 @@ function CommentPopup:open()
   }
 
   self.winid = vim.api.nvim_open_win(self.bufnr, true, win_opts)
+  popups[self.bufnr] = self
 
   -- Close popup on losing focus
-  vim.api.nvim_create_autocmd("WinLeave", {
+  self.leave_autocmd = vim.api.nvim_create_autocmd("WinLeave", {
     buffer = self.bufnr,
     callback = function()
-      self:close_and_restore(orig_win, orig_pos)
+      self:close_and_restore()
     end,
     once = true,
   })
 
   -- Set 'q' to close popup
   vim.keymap.set("n", "q", function()
-    self:close_and_restore(orig_win, orig_pos)
+    self:close_and_restore()
   end, { buffer = self.bufnr, noremap = true })
+
+  -- Popup specific mappings (e.g. `close_popup`, <esc> by default)
+  utils.apply_mappings("comment_popup", self.bufnr)
 end
 
----Close popup and restore original window position
-function CommentPopup:close_and_restore(orig_win, orig_pos)
+---Close popup and restore the window and cursor position it was opened from
+function CommentPopup:close_and_restore()
   self:close()
-  if vim.api.nvim_win_is_valid(orig_win) then
+  local orig_win, orig_pos = self.orig_win, self.orig_pos
+  if orig_win and vim.api.nvim_win_is_valid(orig_win) then
     pcall(vim.api.nvim_set_current_win, orig_win)
-    pcall(vim.api.nvim_win_set_cursor, orig_win, orig_pos)
+    if orig_pos then
+      pcall(vim.api.nvim_win_set_cursor, orig_win, orig_pos)
+    end
   end
 end
 
 ---Close popup and cleanup
 function CommentPopup:close()
+  popups[self.bufnr] = nil
+  -- Drop the WinLeave autocmd first so closing the window does not re-enter close_and_restore
+  if self.leave_autocmd then
+    pcall(vim.api.nvim_del_autocmd, self.leave_autocmd)
+    self.leave_autocmd = nil
+  end
   if self.winid and vim.api.nvim_win_is_valid(self.winid) then
     vim.api.nvim_win_close(self.winid, true)
   end
@@ -143,6 +164,21 @@ end
 ---@return boolean
 function CommentPopup:is_valid()
   return vim.api.nvim_win_is_valid(self.winid) and vim.api.nvim_buf_is_valid(self.bufnr)
+end
+
+---Get the popup displayed in the given buffer
+---@param bufnr integer?
+---@return CommentPopup?
+function M.get(bufnr)
+  return popups[bufnr or vim.api.nvim_get_current_buf()]
+end
+
+---Close the popup in the current buffer and return to the window it was opened from
+function M.close_current()
+  local popup = M.get()
+  if popup then
+    popup:close_and_restore()
+  end
 end
 
 M.CommentPopup = CommentPopup
