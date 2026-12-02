@@ -457,6 +457,10 @@ return {
   unresolve_thread = function()
     require("octo.commands").unresolve_thread()
   end,
+  -- bound in review diff buffers, thread popups/buffers and PR conversation buffers
+  delete_thread = function()
+    require("octo.reviews.delete-thread").delete_thread_at_cursor()
+  end,
   discard_review = function()
     reviews.discard_review()
   end,

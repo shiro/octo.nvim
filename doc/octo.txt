@@ -353,6 +353,8 @@ See |octo-command-examples| for examples.
 
   resolve               Mark a review thread as resolved.
   unresolve             Mark a review thread as unresolved.
+  delete                Delete the review thread under the cursor, i.e. all of
+                        its comments, after confirmation.
 
 
 :Octo milestone [action]                            *octo-commands-milestone*

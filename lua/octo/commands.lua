@@ -879,6 +879,9 @@ function M.setup()
       unresolve = function()
         M.unresolve_thread()
       end,
+      delete = function()
+        require("octo.reviews.delete-thread").delete_thread_at_cursor()
+      end,
     },
     comment = {
       add = function()

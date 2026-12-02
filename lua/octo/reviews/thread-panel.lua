@@ -4,33 +4,17 @@ local vim = vim
 
 local M = {}
 
----Show review threads at cursor (triggered by keybind)
-function M.show_review_threads()
-  -- Check if we are in a diff buffer
-  local bufnr = vim.api.nvim_get_current_buf()
-  local split, path = utils.get_split_and_path(bufnr)
-  if not split or not path then
-    return
-  end
-
-  local review = require("octo.reviews").get_current_review()
-  if not review then
-    return
-  end
-
-  local file = review.layout:get_current_file()
-  if not file then
-    return
-  end
-
-  local pr = file.pull_request
+---Review threads placed on `line` of the diff buffer `bufnr` (on that buffer's side)
+---@param review Review
+---@param bufnr integer
+---@param line integer 1-based
+---@return octo.ReviewThread[]
+function M.threads_at_line(review, bufnr, line)
   local review_level = review:get_level()
   ---@type octo.ReviewThread[]
   local threads = vim.tbl_values(review.threads)
-  local line = vim.api.nvim_win_get_cursor(0)[1]
 
-  -- Get threads at current line
-  local threads_at_cursor = {}
+  local threads_at_cursor = {} ---@type octo.ReviewThread[]
   for _, thread in ipairs(threads) do
     if
       review_level == "PR"
@@ -52,6 +36,31 @@ function M.show_review_threads()
       end
     end
   end
+  return threads_at_cursor
+end
+
+---Show review threads at cursor (triggered by keybind)
+function M.show_review_threads()
+  -- Check if we are in a diff buffer
+  local bufnr = vim.api.nvim_get_current_buf()
+  local split, path = utils.get_split_and_path(bufnr)
+  if not split or not path then
+    return
+  end
+
+  local review = require("octo.reviews").get_current_review()
+  if not review then
+    return
+  end
+
+  local file = review.layout:get_current_file()
+  if not file then
+    return
+  end
+
+  local pr = file.pull_request
+  local line = vim.api.nvim_win_get_cursor(0)[1]
+  local threads_at_cursor = M.threads_at_line(review, bufnr, line)
 
   if #threads_at_cursor > 0 then
     local popup = require("octo.ui.comment-popup").CommentPopup:new {

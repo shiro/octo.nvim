@@ -487,6 +487,7 @@ require"octo".setup {
       review_resume = { lhs = "<localleader>vr", desc = "resume a pending review for the current PR" },
       resolve_thread = { lhs = "<localleader>rt", desc = "resolve PR thread" },
       unresolve_thread = { lhs = "<localleader>rT", desc = "unresolve PR thread" },
+      delete_thread = { lhs = "<localleader>td", desc = "delete review thread under the cursor" },
     },
     review_thread = {
       goto_issue = { lhs = "<localleader>gi", desc = "navigate to a local repo issue" },
@@ -515,6 +516,7 @@ require"octo".setup {
       react_confused = { lhs = "<localleader>rc", desc = "add/remove 😕 reaction" },
       resolve_thread = { lhs = "<localleader>rt", desc = "resolve PR thread" },
       unresolve_thread = { lhs = "<localleader>rT", desc = "unresolve PR thread" },
+      delete_thread = { lhs = "<localleader>td", desc = "delete review thread under the cursor" },
     },
     submit_win = {
       approve_review = { lhs = "<C-a>", desc = "approve review", mode = { "n" } },
@@ -543,6 +545,7 @@ require"octo".setup {
       copy_sha = { lhs = "<C-e>", desc = "copy commit SHA to system clipboard" },
       review_commits = { lhs = "<localleader>C", desc = "review PR commits" },
       show_threads = { lhs = "<cr>", desc = "show review threads" },
+      delete_thread = { lhs = "<localleader>td", desc = "delete review thread under the cursor" },
     },
     comment_popup = {
       close_popup = { lhs = "<esc>", desc = "close popup and return to the previous window" },
@@ -676,6 +679,7 @@ If no command is passed, the argument to `Octo` is treated as a URL from where a
 |          | reply                                            | Add comment as a reply to the current comment |
  | thread   | resolve                                           | Mark a review thread as resolved                                                                                                                       |
 |          | unresolve                                         | Mark a review thread as unresolved                                                                                                                     |
+|          | delete                                            | Delete the review thread under the cursor (all of its comments)                                                                                        |
 | label    | add [label]                                       | Add a label from available label menu                                                                                                                  |
 |          | remove [label]                                    | Remove a label                                                                                                                                         |
 |          | create [label]                                    | Create a new label                                                                                                                                     |
