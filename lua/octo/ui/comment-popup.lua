@@ -363,7 +363,7 @@ end
 ---drawn: the walk to the next thread starts from the last of them, the walk to the
 ---previous one from the first, so neither shows a thread of this popup again.
 ---A new thread (draft) has no sign yet: its first commented line stands in for it.
----@param commit_level boolean
+---@param commit_level boolean|string see file-panel.thread_sign_line
 ---@return integer? first, integer? last
 function CommentPopup:anchor_lines(commit_level)
   local thread_sign_line = require("octo.reviews.file-panel").thread_sign_line
@@ -409,7 +409,7 @@ function CommentPopup:goto_thread(direction)
     return
   end
 
-  local first, last = self:anchor_lines(review:get_level() == "COMMIT")
+  local first, last = self:anchor_lines(file_panel.commit_level(review))
   local anchor = (direction == "next" and last or first) or (self.orig_pos and self.orig_pos[1])
   local target = anchor and file_panel.find_thread_target(diff_buf, anchor, direction)
   if not target then

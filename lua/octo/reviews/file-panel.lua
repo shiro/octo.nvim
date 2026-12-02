@@ -458,17 +458,31 @@ function M.thread_counts(path)
 end
 
 ---Diff buffer line (1-based) a thread's sign is drawn on: `startLine`, or
----`originalLine` when reviewing a commit
+---`originalLine` when reviewing a commit (the first selected line for a range made
+---from that commit view, see octo.reviews.commit-range)
 ---@param thread octo.ReviewThread
----@param commit_level boolean
+---@param commit_level boolean|string true or the commit being reviewed (layout.right.commit) at the commit level
 ---@return integer?
 local function thread_sign_line(thread, commit_level)
-  local line = commit_level and thread.originalLine or thread.startLine
+  local anchor = type(commit_level) == "string" and require("octo.reviews.commit-range").anchor(thread, commit_level)
+  local line = anchor and anchor.startLine or commit_level and thread.originalLine or thread.startLine
   if type(line) == "number" then
     return line
   end
 end
 M.thread_sign_line = thread_sign_line
+
+---The `commit_level` argument of thread_sign_line for a review: false at the PR level,
+---else the commit being reviewed
+---@param review Review?
+---@return boolean|string
+function M.commit_level(review)
+  if not review or review:get_level() ~= "COMMIT" then
+    return false
+  end
+  local right = review.layout and review.layout.right
+  return right and right.commit or true
+end
 
 ---Diff buffer lines (1-based, sorted, unique) on which the threads shown in `bufnr` start.
 ---Only threads placed on this buffer's side of the diff are included, and the line
@@ -481,7 +495,7 @@ function M.thread_lines_for_buffer(bufnr)
     return {}
   end
   local current_review = require("octo.reviews").get_current_review()
-  local commit_level = current_review ~= nil and current_review:get_level() == "COMMIT"
+  local commit_level = M.commit_level(current_review)
   local seen = {} ---@type table<integer, boolean>
   local lines = {} ---@type integer[]
   for _, thread in ipairs(M.threads_for_path(path)) do
@@ -531,7 +545,7 @@ end
 ---@param current_idx integer
 ---@param threads octo.ReviewThread[]
 ---@param direction "next"|"prev"
----@param commit_level boolean
+---@param commit_level boolean|string see thread_sign_line
 ---@param side? string diff side of the current buffer
 ---@return octo.FileThreadTarget? target nil at either end of the file list
 function M.find_file_thread(paths, current_idx, threads, direction, commit_level, side)
@@ -585,7 +599,7 @@ local function find_next_file_thread(bufnr, direction)
     current_idx,
     vim.tbl_values(current_review.threads),
     direction,
-    current_review:get_level() == "COMMIT",
+    M.commit_level(current_review),
     side
   )
 end

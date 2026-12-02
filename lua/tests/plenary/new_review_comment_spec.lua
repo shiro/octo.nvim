@@ -475,6 +475,11 @@ describe("a new review comment", function()
   end)
 
   describe("in a commit-level review", function()
+    local commit_range = require "octo.reviews.commit-range"
+    local orig_get_file_contents = utils.get_file_contents
+    -- the file at the PR head: two lines were added above the commit's lines later on
+    local head_lines, pr_ranges, file_requests, files_requests
+
     before_each(function()
       -- reviewing one commit of the PR, not the PR's base..head
       review.layout.left = {
@@ -489,48 +494,182 @@ describe("a new review comment", function()
           return "commits"
         end,
       }
+      review.commit_anchors = {}
       assert(review:get_level() == "COMMIT")
+
+      file.right_lines = { "a", "b", "c", "d", "e", "f", "g", "h" }
+      head_lines = { "x", "y", "a", "b", "c", "d", "e", "f", "g", "h" }
+      pr_ranges = { { 1, 10 } }
+      file_requests, files_requests = {}, 0
+      review.pull_request.repo = "owner/repo"
+      review.pull_request.get_changed_files = function(_, cb)
+        files_requests = files_requests + 1
+        cb { { path = "foo.lua", status = "M", right_comment_ranges = pr_ranges, left_comment_ranges = { { 1, 3 } } } }
+      end
+      utils.get_file_contents = function(repo, commit, path, cb)
+        table.insert(file_requests, { repo, commit, path })
+        cb(head_lines)
+      end
     end)
 
-    it("refuses a visual range comment before a draft opens", function()
+    after_each(function()
+      utils.get_file_contents = orig_get_file_contents
+    end)
+
+    ---Select lines `from`..`to` of the diff and add a comment on them
+    local function comment_on(from, to)
       vim.keymap.set("x", "<F7>", function()
         reviews.add_review_comment(false)
       end, { buffer = file.right_bufid })
-      vim.api.nvim_win_set_cursor(diff_win, { 3, 0 })
-      press "Vjj<F7>"
-      -- GitHub has no way to anchor a line range to one commit: say so up front instead
-      -- of failing on :w after the comment was written
-      eq({ reviews.COMMIT_MULTILINE_MSG }, errors)
+      vim.api.nvim_win_set_cursor(diff_win, { from, 0 })
+      press("V" .. (to > from and (to - from) .. "j" or "") .. "<F7>")
+    end
+
+    ---GitHub's answer: the thread is on the PR head's lines, made at the head commit
+    local function respond_head_thread(call, body, start_line, line)
+      local t = created_thread(body, start_line, line)
+      t.comments.nodes[1].originalCommit = { oid = "rightsha", abbreviatedOid = "rightsh" }
+      call.opts.cb(
+        vim.json.encode {
+          data = {
+            addPullRequestReviewThread = {
+              thread = {
+                id = t.id,
+                comments = { nodes = t.comments.nodes },
+                pullRequest = { reviewThreads = { nodes = { t } } },
+              },
+            },
+          },
+        },
+        ""
+      )
+    end
+
+    it("puts a range comment on the same lines of the PR's diff, in the pending review", function()
+      comment_on(3, 5)
+      eq({}, errors)
+      local popup = current_popup()
+      type_body "range on the commit"
+      vim.cmd "write"
+      eq({}, errors)
+      eq(false, vim.bo[popup.bufnr].modified)
+      eq(1, #calls)
+      -- not the commit-anchored addPullRequestReviewComment (single position only), and
+      -- not REST (no review argument): a thread in the pending review, at the head lines
+      eq(mutations.add_pull_request_review_thread, calls[1].query)
+      eq({
+        pullRequestReviewId = "R1",
+        body = "range on the commit",
+        path = "foo.lua",
+        side = "RIGHT",
+        startSide = "RIGHT",
+        startLine = 5,
+        line = 7,
+      }, calls[1].F.input)
+      -- the PR's files and the head file were fetched once, for the check and the save
+      eq(1, files_requests)
+      eq({ { "owner/repo", "rightsha", "foo.lua" } }, file_requests)
+
+      respond_head_thread(calls[1], "range on the commit", 5, 7)
+      eq({}, errors)
+      eq({ commit = "commitsha", startLine = 3, line = 5 }, review.commit_anchors.T9)
+
+      -- shown in this commit view where it was made, though GitHub has it at the head
+      local thread_panel = require "octo.reviews.thread-panel"
+      local file_panel = require "octo.reviews.file-panel"
+      eq(1, #thread_panel.threads_at_line(review, file.right_bufid, 4))
+      eq(0, #thread_panel.threads_at_line(review, file.right_bufid, 7))
+      eq({ 3 }, file_panel.thread_lines_for_buffer(file.right_bufid))
+
+      -- signs on the selected lines of the commit view
+      config.values.ui.use_signcolumn = true
+      require("octo.ui.signs").setup()
+      require("octo.reviews.file-entry").FileEntry._place_signs_with_virtual_text(
+        { right_bufid = file.right_bufid, left_bufid = vim.api.nvim_create_buf(false, true) },
+        false
+      )
+      local lines = vim.tbl_map(function(s)
+        return s.lnum
+      end, vim.fn.sign_getplaced(file.right_bufid, { group = "octo_ns" })[1].signs)
+      table.sort(lines)
+      eq({ 3, 4, 5 }, lines)
+
+      -- the PR-level view shows it on its own (head) lines
+      review.layout.left = {
+        commit = "leftsha",
+        abbrev = function()
+          return "leftsha"
+        end,
+      }
+      review.layout.right = {
+        commit = "rightsha",
+        abbrev = function()
+          return "rightsh"
+        end,
+      }
+      eq(1, #thread_panel.threads_at_line(review, file.right_bufid, 6))
+      eq(0, #thread_panel.threads_at_line(review, file.right_bufid, 3))
+      eq({ 5 }, file_panel.thread_lines_for_buffer(file.right_bufid))
+    end)
+
+    it("does not show the mapped thread in another commit's view", function()
+      comment_on(3, 5)
+      type_body "range"
+      vim.cmd "write"
+      respond_head_thread(calls[1], "range", 5, 7)
+      review.layout.right = {
+        commit = "othersha",
+        abbrev = function()
+          return "othersh"
+        end,
+      }
+      local thread_panel = require "octo.reviews.thread-panel"
+      eq(0, #thread_panel.threads_at_line(review, file.right_bufid, 4))
+    end)
+
+    it("refuses lines changed later in the PR before a draft opens", function()
+      head_lines[6] = "D" -- "d", line 4 of the commit
+      comment_on(3, 5)
+      eq({ commit_range.MSG_CHANGED }, errors)
       eq(nil, comment_popup.get())
-      eq(nil, file.current_popup)
       eq(diff_win, vim.api.nvim_get_current_win())
       eq({}, calls)
     end)
 
-    it("refuses a suggestion over a range, and a range from the command line", function()
+    it("refuses lines outside the PR's diff, also for a suggestion and a command-line range", function()
+      pr_ranges[1] = { 1, 4 } -- head lines 1..4 only, the selection maps to 5..7
+      comment_on(3, 5)
+      eq(nil, comment_popup.get())
+      eq(1, #errors)
+      press "<esc>" -- the refusal leaves the selection as it was
+
       vim.keymap.set("x", "<F8>", function()
         reviews.add_review_comment(true)
       end, { buffer = file.right_bufid })
       vim.api.nvim_win_set_cursor(diff_win, { 2, 0 })
       press "Vj<F8>"
       eq(nil, comment_popup.get())
+      eq(2, #errors)
+      press "<esc>"
 
-      -- :Octo comment add over a range (:2,4Octo ...)
-      OctoLastCmdOpts = { line1 = 2, line2 = 4 }
+      OctoLastCmdOpts = { line1 = 3, line2 = 4 }
       reviews.add_review_comment(false)
       OctoLastCmdOpts = nil
       eq(nil, comment_popup.get())
-      eq({ reviews.COMMIT_MULTILINE_MSG, reviews.COMMIT_MULTILINE_MSG }, errors)
+      eq({ commit_range.MSG_NOT_IN_DIFF, commit_range.MSG_NOT_IN_DIFF, commit_range.MSG_NOT_IN_DIFF }, errors)
       eq({}, calls)
     end)
 
+    it("refuses when the PR's diff can't be loaded", function()
+      config.values.timeout = 20
+      review.pull_request.get_changed_files = function() end -- never answers
+      comment_on(3, 5)
+      eq({ commit_range.MSG_UNAVAILABLE }, errors)
+      eq(nil, comment_popup.get())
+    end)
+
     it("still creates a single-line comment on the commit", function()
-      vim.keymap.set("x", "<F7>", function()
-        reviews.add_review_comment(false)
-      end, { buffer = file.right_bufid })
-      vim.api.nvim_win_set_cursor(diff_win, { 4, 0 })
-      -- a one-line visual selection is a single-line comment
-      press "V<F7>"
+      comment_on(4, 4)
       eq({}, errors)
       current_popup()
       type_body "on the commit"
@@ -545,49 +684,62 @@ describe("a new review comment", function()
         path = "foo.lua",
         position = 4, -- "+d" is the 4th line below the hunk header
       }, calls[1].F.input)
+      eq(0, files_requests) -- nothing to map
     end)
 
-    it("keeps the text of a range draft that reaches :w", function()
-      -- e.g. opened in the PR review, then the review switched to a commit
-      review.layout.left = {
-        commit = "leftsha",
-        abbrev = function()
-          return "leftsha"
-        end,
-      }
-      review.layout.right = {
-        commit = "rightsha",
-        abbrev = function()
-          return "rightsh"
-        end,
-      }
-      vim.keymap.set("x", "<F7>", function()
-        reviews.add_review_comment(false)
-      end, { buffer = file.right_bufid })
-      vim.api.nvim_win_set_cursor(diff_win, { 3, 0 })
-      press "Vjj<F7>"
+    it("keeps the text of a range draft that can no longer be placed on :w", function()
+      comment_on(3, 5)
       local popup = current_popup()
-      review.layout.left = {
-        commit = "parentsha",
-        abbrev = function()
-          return "parents"
-        end,
-      }
-      review.layout.right = {
-        commit = "commitsha",
-        abbrev = function()
-          return "commits"
-        end,
-      }
+      -- the PR moved on meanwhile: a new head changed one of the lines
+      review.pull_request.right = { commit = "newheadsha" }
+      head_lines = vim.deepcopy(head_lines)
+      head_lines[6] = "D"
       type_body "range comment"
       vim.cmd "write"
-      eq({ reviews.COMMIT_MULTILINE_MSG }, errors)
+      eq({ commit_range.MSG_CHANGED }, errors)
       eq({}, calls)
       -- not saved: closing still asks, so the text is not lost silently
       assert.is_true(popup:has_unsaved_changes())
       press "<esc>"
       eq({ "Discard unsaved changes to the review comment?" }, confirms)
       eq(popup.winid, vim.api.nvim_get_current_win())
+    end)
+  end)
+
+  describe("mapping a commit-view range onto the PR's diff", function()
+    local commit_range = require "octo.reviews.commit-range"
+    local src = { "a", "b", "c", "d", "e" }
+
+    it("follows lines added and removed around the range", function()
+      eq({ 3, 5 }, { commit_range.map_lines(src, { "x", "a", "c", "d", "e" }, 3, 5) })
+      eq({ 5, 6 }, { commit_range.map_lines(src, { "x", "y", "a", "b", "c", "d" }, 3, 4) })
+      eq({ 1, 2 }, { commit_range.map_lines(src, { "a", "b", "c", "Z" }, 1, 2) })
+      eq({ 2, 4 }, { commit_range.map_lines(src, src, 2, 4) })
+    end)
+
+    it("refuses a range with a changed or removed line", function()
+      assert.is_nil(commit_range.map_lines(src, { "a", "b", "C", "d", "e" }, 2, 4))
+      assert.is_nil(commit_range.map_lines(src, { "a", "b", "d", "e" }, 2, 4))
+    end)
+
+    it("refuses a range split by lines inserted in it", function()
+      assert.is_nil(commit_range.map_lines(src, { "a", "b", "new", "c", "d", "e" }, 2, 3))
+      -- next to it is fine
+      eq({ 1, 2 }, { commit_range.map_lines(src, { "a", "b", "new", "c", "d", "e" }, 1, 2) })
+      eq({ 4, 5 }, { commit_range.map_lines(src, { "a", "b", "new", "c", "d", "e" }, 3, 4) })
+    end)
+
+    it("refuses lines outside the file", function()
+      assert.is_nil(commit_range.map_lines(src, src, 4, 6))
+      assert.is_nil(commit_range.map_lines(src, src, 0, 1))
+    end)
+
+    it("requires the mapped range within one hunk of the PR's diff", function()
+      local dst = { "x", "a", "b", "c", "d", "e" }
+      eq({ 3, 4 }, { commit_range.map_range(src, dst, { { 1, 2 }, { 3, 6 } }, 2, 3) })
+      eq({ nil, commit_range.MSG_NOT_IN_DIFF }, { commit_range.map_range(src, dst, { { 1, 3 }, { 4, 6 } }, 2, 3) })
+      eq({ nil, commit_range.MSG_NOT_IN_DIFF }, { commit_range.map_range(src, dst, {}, 2, 3) })
+      eq({ nil, commit_range.MSG_CHANGED }, { commit_range.map_range(src, { "a" }, { { 1, 6 } }, 2, 3) })
     end)
   end)
 end)

@@ -231,6 +231,22 @@ describe("thread navigation", function()
       eq({ idx = 2, line = 50, side = "LEFT" }, file_panel.find_file_thread(paths, 3, threads, "prev", true, "RIGHT"))
     end)
 
+    it("uses the selected lines of a range made from the commit being reviewed", function()
+      local mapped = thread("c.lua", "RIGHT", 60, 61)
+      mapped.commitAnchor = { commit = "commitsha", startLine = 6, line = 8 }
+      local with_mapped = vim.list_extend({ mapped }, threads)
+      eq(
+        { idx = 3, line = 6, side = "RIGHT" },
+        file_panel.find_file_thread(paths, 2, with_mapped, "next", "commitsha", "RIGHT")
+      )
+      -- another commit's view: like any thread GitHub has at the head
+      eq(
+        { idx = 3, line = 61, side = "RIGHT" },
+        file_panel.find_file_thread(paths, 2, with_mapped, "next", "othersha", "RIGHT")
+      )
+      eq(60, file_panel.thread_sign_line(mapped, false))
+    end)
+
     it("does not wrap around past either end of the file list", function()
       assert.is_nil(file_panel.find_file_thread(paths, 4, threads, "next", false, "RIGHT"))
       assert.is_nil(file_panel.find_file_thread(paths, 5, threads, "next", false, "RIGHT"))

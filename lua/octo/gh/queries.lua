@@ -61,6 +61,7 @@ query($owner: String!, $name: String!, $number: Int!) {
   ---   nodes: octo.ReviewThreadCommentFragment[],
   ---   pageInfo: octo.PageInfo,
   --- }
+  --- @field commitAnchor? octo.CommitAnchor set by Review:update_threads, not from GitHub
 
   ---@class octo.queries.ReviewThreads
   ---@field data {

@@ -14,9 +14,16 @@ function M.threads_at_line(review, bufnr, line)
   ---@type octo.ReviewThread[]
   local threads = vim.tbl_values(review.threads)
 
+  local commit_range = require "octo.reviews.commit-range"
   local threads_at_cursor = {} ---@type octo.ReviewThread[]
   for _, thread in ipairs(threads) do
-    if
+    -- a range made from this commit view lives on the PR's diff: it is where it was made
+    local anchor = review_level == "COMMIT" and commit_range.anchor(thread, review.layout.right.commit)
+    if anchor then
+      if utils.is_thread_placed_in_buffer(thread, bufnr) and anchor.startLine <= line and anchor.line >= line then
+        table.insert(threads_at_cursor, thread)
+      end
+    elseif
       review_level == "PR"
       and utils.is_thread_placed_in_buffer(thread, bufnr)
       and thread.startLine <= line

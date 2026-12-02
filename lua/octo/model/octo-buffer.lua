@@ -617,22 +617,10 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
     isMultiline = false
   end
 
-  -- create new thread
-  if review_level == "PR" then
-    ---@type octo.mutations.AddPullRequestReviewThreadInput
-    local input = {
-      pullRequestReviewId = comment_metadata.reviewId,
-      body = comment_metadata.body,
-      path = comment_metadata.path,
-      side = comment_metadata.diffSide,
-      line = comment_metadata.snippetStartLine,
-    }
-
-    if isMultiline then
-      input["startLine"] = comment_metadata.snippetStartLine
-      input["line"] = comment_metadata.snippetEndLine
-    end
-
+  ---Create the thread on the PR's diff (addPullRequestReviewThread) in the pending review.
+  ---@param input octo.mutations.AddPullRequestReviewThreadInput
+  ---@param anchor? octo.CommitAnchor where the thread shows in the commit view it was made in
+  local function add_review_thread(input, anchor)
     gh.api.graphql {
       query = mutations.add_pull_request_review_thread,
       F = { input = input },
@@ -646,6 +634,11 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
             if utils.is_blank(resp) then
               utils.error "Failed to create thread"
               return
+            end
+
+            if anchor then
+              review.commit_anchors = review.commit_anchors or {}
+              review.commit_anchors[resp.thread.id] = anchor
             end
 
             -- Register new thread id
@@ -684,11 +677,55 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
         },
       },
     }
+  end
+
+  -- create new thread
+  if review_level == "PR" then
+    ---@type octo.mutations.AddPullRequestReviewThreadInput
+    local input = {
+      pullRequestReviewId = comment_metadata.reviewId,
+      body = comment_metadata.body,
+      path = comment_metadata.path,
+      side = comment_metadata.diffSide,
+      line = comment_metadata.snippetStartLine,
+    }
+
+    if isMultiline then
+      input["startLine"] = comment_metadata.snippetStartLine
+      input["line"] = comment_metadata.snippetEndLine
+    end
+
+    add_review_thread(input)
   elseif review_level == "COMMIT" then
     if isMultiline then
-      -- Review:add_comment already refuses these; the draft keeps its text (not saved)
-      utils.error(require("octo.reviews").COMMIT_MULTILINE_MSG)
-      return false
+      -- GitHub can't anchor a range to one commit: put it on the same lines of the PR's
+      -- diff, in the pending review (octo.reviews.commit-range). When they can't be
+      -- mapped there, nothing is sent and the draft keeps its text (not saved).
+      local side = comment_metadata.diffSide
+      local target, err = require("octo.reviews.commit-range").resolve(
+        review,
+        file,
+        side,
+        comment_metadata.snippetStartLine,
+        comment_metadata.snippetEndLine
+      )
+      if not target then
+        utils.error(err)
+        return false
+      end
+      add_review_thread({
+        pullRequestReviewId = comment_metadata.reviewId,
+        body = comment_metadata.body,
+        path = target.path,
+        side = side,
+        startSide = side,
+        startLine = target.start_line,
+        line = target.line,
+      }, {
+        commit = layout.right.commit,
+        startLine = comment_metadata.snippetStartLine,
+        line = comment_metadata.snippetEndLine,
+      })
     else
       -- get the line number the comment is on
       local line ---@type integer

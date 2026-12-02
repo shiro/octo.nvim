@@ -444,9 +444,14 @@ function FileEntry:_place_signs_with_virtual_text(show_virtual_text)
     -- place thread comments signs and virtual text
     ---@type octo.ReviewThread[]
     local threads = vim.tbl_values(current_review.threads)
+    local commit_range = require "octo.reviews.commit-range"
     for _, thread in ipairs(threads) do
       local startLine, endLine = thread.startLine, thread.line
-      if review_level == "COMMIT" then
+      -- a range made from this commit view lives on the PR's diff: show it where it was made
+      local anchor = review_level == "COMMIT" and commit_range.anchor(thread, current_review.layout.right.commit)
+      if anchor then
+        startLine, endLine = anchor.startLine, anchor.line
+      elseif review_level == "COMMIT" then
         startLine = thread.originalLine
         endLine = thread.originalLine
       end
@@ -466,7 +471,7 @@ function FileEntry:_place_signs_with_virtual_text(show_virtual_text)
           (review_level == "PR" and utils.is_thread_placed_in_buffer(thread, split.bufnr))
           or (
             review_level == "COMMIT"
-            and current_review.layout.right.commit == comment.originalCommit.oid
+            and (anchor or current_review.layout.right.commit == comment.originalCommit.oid)
             and utils.is_thread_placed_in_buffer(thread, split.bufnr)
           )
         then
