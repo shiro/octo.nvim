@@ -473,4 +473,121 @@ describe("a new review comment", function()
     eq({}, confirms)
     eq(1, #calls)
   end)
+
+  describe("in a commit-level review", function()
+    before_each(function()
+      -- reviewing one commit of the PR, not the PR's base..head
+      review.layout.left = {
+        commit = "parentsha",
+        abbrev = function()
+          return "parents"
+        end,
+      }
+      review.layout.right = {
+        commit = "commitsha",
+        abbrev = function()
+          return "commits"
+        end,
+      }
+      assert(review:get_level() == "COMMIT")
+    end)
+
+    it("refuses a visual range comment before a draft opens", function()
+      vim.keymap.set("x", "<F7>", function()
+        reviews.add_review_comment(false)
+      end, { buffer = file.right_bufid })
+      vim.api.nvim_win_set_cursor(diff_win, { 3, 0 })
+      press "Vjj<F7>"
+      -- GitHub has no way to anchor a line range to one commit: say so up front instead
+      -- of failing on :w after the comment was written
+      eq({ reviews.COMMIT_MULTILINE_MSG }, errors)
+      eq(nil, comment_popup.get())
+      eq(nil, file.current_popup)
+      eq(diff_win, vim.api.nvim_get_current_win())
+      eq({}, calls)
+    end)
+
+    it("refuses a suggestion over a range, and a range from the command line", function()
+      vim.keymap.set("x", "<F8>", function()
+        reviews.add_review_comment(true)
+      end, { buffer = file.right_bufid })
+      vim.api.nvim_win_set_cursor(diff_win, { 2, 0 })
+      press "Vj<F8>"
+      eq(nil, comment_popup.get())
+
+      -- :Octo comment add over a range (:2,4Octo ...)
+      OctoLastCmdOpts = { line1 = 2, line2 = 4 }
+      reviews.add_review_comment(false)
+      OctoLastCmdOpts = nil
+      eq(nil, comment_popup.get())
+      eq({ reviews.COMMIT_MULTILINE_MSG, reviews.COMMIT_MULTILINE_MSG }, errors)
+      eq({}, calls)
+    end)
+
+    it("still creates a single-line comment on the commit", function()
+      vim.keymap.set("x", "<F7>", function()
+        reviews.add_review_comment(false)
+      end, { buffer = file.right_bufid })
+      vim.api.nvim_win_set_cursor(diff_win, { 4, 0 })
+      -- a one-line visual selection is a single-line comment
+      press "V<F7>"
+      eq({}, errors)
+      current_popup()
+      type_body "on the commit"
+      vim.cmd "write"
+      eq({}, errors)
+      eq(1, #calls)
+      eq(mutations.add_pull_request_review_commit_thread, calls[1].query)
+      eq({
+        commitOID = "commitsha",
+        body = "on the commit",
+        pullRequestReviewId = "R1",
+        path = "foo.lua",
+        position = 4, -- "+d" is the 4th line below the hunk header
+      }, calls[1].F.input)
+    end)
+
+    it("keeps the text of a range draft that reaches :w", function()
+      -- e.g. opened in the PR review, then the review switched to a commit
+      review.layout.left = {
+        commit = "leftsha",
+        abbrev = function()
+          return "leftsha"
+        end,
+      }
+      review.layout.right = {
+        commit = "rightsha",
+        abbrev = function()
+          return "rightsh"
+        end,
+      }
+      vim.keymap.set("x", "<F7>", function()
+        reviews.add_review_comment(false)
+      end, { buffer = file.right_bufid })
+      vim.api.nvim_win_set_cursor(diff_win, { 3, 0 })
+      press "Vjj<F7>"
+      local popup = current_popup()
+      review.layout.left = {
+        commit = "parentsha",
+        abbrev = function()
+          return "parents"
+        end,
+      }
+      review.layout.right = {
+        commit = "commitsha",
+        abbrev = function()
+          return "commits"
+        end,
+      }
+      type_body "range comment"
+      vim.cmd "write"
+      eq({ reviews.COMMIT_MULTILINE_MSG }, errors)
+      eq({}, calls)
+      -- not saved: closing still asks, so the text is not lost silently
+      assert.is_true(popup:has_unsaved_changes())
+      press "<esc>"
+      eq({ "Discard unsaved changes to the review comment?" }, confirms)
+      eq(popup.winid, vim.api.nvim_get_current_win())
+    end)
+  end)
 end)

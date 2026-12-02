@@ -330,6 +330,10 @@ function OctoBuffer:save()
     self:do_save_title_and_body()
   end
 
+  -- a new thread refused before anything was sent keeps the buffer modified, so
+  -- its text is not discarded silently when the buffer is closed
+  local unsent = false
+
   -- comments
   for _, comment_metadata in ipairs(self.commentsMetadata) do
     if comment_metadata.body ~= comment_metadata.savedBody then
@@ -346,7 +350,9 @@ function OctoBuffer:save()
           elseif not utils.is_blank(utils.trim(comment_metadata.body)) then
             -- comment starts a new thread of comments (a blank draft is not sent:
             -- GitHub would reject it, and closing the draft discards it)
-            self:do_add_new_thread(comment_metadata)
+            if self:do_add_new_thread(comment_metadata) == false then
+              unsent = true
+            end
           end
         elseif comment_metadata.kind == "PullRequestComment" then
           self:do_add_pull_request_comment(comment_metadata)
@@ -359,7 +365,7 @@ function OctoBuffer:save()
   end
 
   -- reset modified option
-  vim.bo[bufnr].modified = false
+  vim.bo[bufnr].modified = unsent
 end
 
 ---Sync issue/PR/discussion title and body with GitHub
@@ -591,19 +597,19 @@ end
 
 ---Adds a new review comment thread to the current review.
 ---@param comment_metadata CommentMetadata
----@return nil
+---@return false? # false when the thread was refused and nothing was sent
 function OctoBuffer:do_add_new_thread(comment_metadata)
   --TODO: How to create a new thread on a line where there is already one
 
   local review = require("octo.reviews").get_current_review()
   if not review then
-    return
+    return false
   end
   local layout = review.layout
   local file = layout:get_current_file()
   if not file then
     utils.error "No file selected"
-    return
+    return false
   end
   local review_level = review:get_level()
   local isMultiline = true
@@ -680,8 +686,9 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
     }
   elseif review_level == "COMMIT" then
     if isMultiline then
-      utils.error "Can't create a multiline comment at the commit level"
-      return
+      -- Review:add_comment already refuses these; the draft keeps its text (not saved)
+      utils.error(require("octo.reviews").COMMIT_MULTILINE_MSG)
+      return false
     else
       -- get the line number the comment is on
       local line ---@type integer
@@ -705,18 +712,18 @@ function OctoBuffer:do_add_new_thread(comment_metadata)
         local comment_ranges ---@type [integer, integer][]
         if not diffhunks then
           utils.error "Diff hunks not found"
-          return
+          return false
         end
         if comment_metadata.diffSide == "RIGHT" then
           if not right_comment_ranges then
             utils.error "Right comment ranges not found"
-            return
+            return false
           end
           comment_ranges = right_comment_ranges
         elseif comment_metadata.diffSide == "LEFT" then
           if not left_comment_ranges then
             utils.error "Left comment ranges not found"
-            return
+            return false
           end
           comment_ranges = left_comment_ranges
         end

@@ -10,6 +10,9 @@ local ReviewThread = require("octo.reviews.thread").ReviewThread
 
 ---@alias ReviewLevel "COMMIT" | "PR"
 
+local COMMIT_MULTILINE_MSG =
+  "GitHub can't attach a multi-line comment to a single commit: comment on one line, or review the whole PR to comment on a range"
+
 ---@class Review
 ---@field repo string
 ---@field number integer
@@ -423,6 +426,15 @@ function Review:add_comment(isSuggestion)
     line2 = OctoLastCmdOpts.line2
   end
 
+  -- GitHub cannot anchor a line range to a single commit: addPullRequestReviewThread
+  -- (startLine/line) always targets the PR diff, and the commit-level mutation
+  -- (addPullRequestReviewComment with commitOID) only takes a single diff position.
+  -- Refuse before the draft opens, rather than failing on `:w` after it was written.
+  if line1 and line2 and line1 ~= line2 and self:get_level() == "COMMIT" then
+    utils.error(COMMIT_MULTILINE_MSG)
+    return
+  end
+
   ---@type [integer, integer][], integer
   local comment_ranges, current_bufnr
   if split == "RIGHT" then
@@ -521,6 +533,8 @@ function Review:get_level()
 end
 
 local M = {}
+
+M.COMMIT_MULTILINE_MSG = COMMIT_MULTILINE_MSG
 
 ---@type table<string, Review>
 M.reviews = {}
